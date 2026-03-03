@@ -39,9 +39,32 @@ const Checkout = () => {
   });
   const [orderId, setOrderId] = useState(null);
   const [order, setOrder]= useState(null);
-  const checkoutId = useRef(crypto.randomUUID());
+  const checkoutId = useRef(
+    localStorage.getItem('checkoutId')||crypto.randomUUID()
+  );
+  useEffect(() => {
+    localStorage.setItem('checkoutId', checkoutId.current);
+  }, []);
+  useEffect(() => {
+    if (
+      order?.isPaid ||
+       order?.status === 'COMPLETED' ||
+       order?.status === 'CANCELLED' ||
+        order?.status === 'EXPIRED' 
+    ){
+      localStorage.removeItem('checkoutId');
+    }
+}, [order]);
 
-  const checkoutLock = order?.isCheckoutClosed || orderId?.isPaid;
+
+  console.log('order', order);
+  console.log('orderId', orderId);
+
+  const checkoutLock = order?.isCheckoutClosed || order?.isPaid;
+
+  if(checkoutLock && activeStep !== 2){
+    return <p>Checkout already completed.</p>
+  }
 
   useEffect(()=> {
     if (shippingAddress) setData(shippingAddress);
@@ -93,14 +116,11 @@ const Checkout = () => {
         orderItems: cartItems,
         shippingAddress: data,
         paymentMethod,
-        itemsPrice,
-        shippingPrice,
-        totalPrice
      }).unwrap();
-
+       console.log('order created', res._id);
      setOrder(res);
       setOrderId(res._id);
-
+      goNext();
    } catch (error) {
     console.log(error);
    }
@@ -121,7 +141,24 @@ const Checkout = () => {
             <ShippingAddres data={data} setData={setData} onNext={handleShippingNext} />
           )
           }
-          {activeStep === 2 && <Order />}
+          {activeStep === 2 &&  order?.status === 'CREATED' && (
+            <Order order={order}  onPaid={setOrder}/>
+          )}
+          {
+            order?.status === 'EXPIRED' && (
+              <div className="text-center font-semibold text-red-600">
+                This checkout session has expired.
+                </div>
+            )
+          }
+          {
+            order?.status === 'CANCELLED' && (
+              <div className="text-center font-semibold text-red-600">
+                This order was cancelled.
+                </div>
+            ) 
+          }
+        
         </div>
 
         {cartItems.length > 0 && (
@@ -138,7 +175,7 @@ const Checkout = () => {
       </div>
       <Pagination
         canGoBack={activeStep > 0 && !checkoutLock}
-        canGoNext={canAccessStep(activeStep + 1) && !isLoading}
+        canGoNext={canAccessStep(activeStep + 1) && !isLoading && !checkoutLock}
         onBack={goBack}
         onNext={()=> {
           if(checkoutLock) return;
@@ -148,6 +185,7 @@ const Checkout = () => {
             goNext();
           }
         }}
+        h
         nextLabel={
           checkoutLock 
           ? 'Completed' 

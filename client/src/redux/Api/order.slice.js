@@ -21,12 +21,27 @@ export const orderApiSlcie = apiSlice.injectEndpoints({
             invalidatesTags: (result, error, orderId) => [{ type: 'Orders', id: orderId }],
         }),
         getUserOrders: builder.query({
-            query: () => `${Orders_url}/myorders`,
+            query: (userId) => `${Orders_url}/${userId}/myorders`,
             invalidatesTags:["MyOrders"]
         }),
         getAllOrders: builder.query({
             query: () => `${Orders_url}/orders`,
             providesTags: ["Orders"]
+        }),
+        updateOrderToPaid: builder.mutation({
+            query: ({orderId, paypalOrderId}) => ({
+                url: `${Orders_url}/${orderId}/pay`,
+                method: 'POST',
+                body: {paypalOrderId},
+            }),
+            invalidatesTags: (result, error, orderId) => [{ type: 'Orders', id: orderId }],
+        }),
+        updateOrderToDelivered: builder.mutation({
+            query: (orderId) => ({
+                url: `${Orders_url}/${orderId}/deliver`,
+                method: 'POST',
+            }),
+            invalidatesTags: (result, error, orderId) => [{ type: 'Orders', id: orderId }],
         })
     })
 })
@@ -35,5 +50,7 @@ export const {
     useCreateOrderMutation,
     useGetOrderByIdQuery,
     useGetUserOrdersQuery,
-    useGetAllOrdersQuery
+    useGetAllOrdersQuery,
+    useUpdateOrderToPaidMutation,
+    useUpdateOrderToDeliveredMutation
 } = orderApiSlcie;

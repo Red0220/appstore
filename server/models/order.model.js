@@ -29,7 +29,7 @@ const orderSchema = new mongoose.Schema({
     shippingAddress: {
         fullName: { type: String, required: true },
         address: { type: String, required: true },
-        address2: { type: String },
+        addressLine2: { type: String },
         city: { type: String, required: true },
         postalCode: { type: String, required: true },
         country: { type: String, required: true },
@@ -39,21 +39,30 @@ const orderSchema = new mongoose.Schema({
         type: String,
         required: true
     },
-    paymentResult: {
-        id: { type: String },
-        status: { type: String },
-        update_time: { type: String },
-        email_address: { type: String }
+    payment: {
+      provider: String,
+      paypalOrderId: String,
+      paypalCaptureId: String,
+      status: String,
+      paidAt: Date,
+      payerEmail: String
     },
-    itemsPrice: { type: Number, required: true },
-    taxPrice: { type: Number, },
-    shippingPrice: { type: Number, },
-    totalPrice: { type: Number, required: true },
+    itemsPrice: Number,
+    taxPrice: Number,
+    shippingPrice: Number,
+    totalPrice: Number,
+    status: {
+             type: String,
+             enum: ['CREATED', 'PAYMENT_PENDING', 'PAID', 'EXPIRED', 'CANCELLED' ],
+             default: 'CREATED',
+             index: true
+             },
     isPaid: { type: Boolean, default: false },
     paidAt: { type: Date },
     isDelivered: { type: Boolean, default: false },
     deliveredAt: { type: Date },
     isCheckoutClosed: { type: Boolean, default: false },
+    expireAt: Date,
     
 }, {
     timestamps: true

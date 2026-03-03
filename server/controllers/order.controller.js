@@ -5,14 +5,17 @@ import { calculateTotal } from "../utilities/calculate.total.js";
 import mongoose from "mongoose";
 import { emitToAdmins, emitToUser } from "../services/socket.services.js";
 import { validateOrderItems } from "../utilities/validate.orderItems.js";
+import { getAccessToken } from '../utilities/paypal.js'
 
 export const createOrder = async (req, res, next) => {
   // log
-  console.log("Creating order:", req.body);
+  
   const session = await mongoose.startSession();
 
   try {
     const { orderItems, shippingAddress, paymentMethod, checkoutId } = req.body;
+
+    console.log("Order Items:", checkoutId);
 
     if(!checkoutId){
       return next(errorHandler(400, "Checkout ID is required"));
@@ -20,7 +23,10 @@ export const createOrder = async (req, res, next) => {
     if (orderItems && orderItems.length === 0) {
       return next(errorHandler(400, "No order items"));
     }
+    
+    session.startTransaction();
     const existingOrder = await Order.findOne({ checkoutId });
+    console.log("Existing order found:", existingOrder);
     if (existingOrder) {
       if(existingOrder.isCheckoutClosed){
         return next(errorHandler(400, "This checkout session is already closed."));
@@ -29,14 +35,14 @@ export const createOrder = async (req, res, next) => {
       return res.status(200).json(existingOrder);
     }
 
-    session.startTransaction();
-
     const products = await Product.find({
       _id: { $in: orderItems.map((i) => i.id) },
     }).session(session);
 
     const dbOrderItems = [];
+
     const productMap = new Map(products.map((p) => [p._id.toString(), p]));
+
     for (const item of orderItems) {
       const product = await validateOrderItems(item, productMap, session);
       product.stock -= item.quantity;
@@ -54,6 +60,8 @@ export const createOrder = async (req, res, next) => {
     }
     
     const { itemsPrice, taxPrice, totalPrice } = calculateTotal(dbOrderItems);
+    const expireAt = new Date();
+    expireAt.setMinutes(expireAt.getMinutes() + 30); // Set expiration time to 30 minutes from now
 
     const order = new Order({
       checkoutId,
@@ -70,6 +78,7 @@ export const createOrder = async (req, res, next) => {
       isPaid: false,
       isDelivered: false,
       isCheckoutClosed: false,
+      expireAt,
     });
 
     const createdOrder = await order.save({ session });
@@ -152,21 +161,75 @@ export const getAllOrders = async (req, res, next) => {
 
 export const updateOrderToPaid = async (req, res, next) => {
   try {
-    const orderId = req.params.id;
+    const { orderId } = req.params;
+    const { paypalOrderId } = req.body;
+
+    console.log("Updating order to paid:", orderId, paypalOrderId);
+
+    if(!paypalOrderId){
+      return next(errorHandler(400, "PayPal Order ID is required"));
+    }
     const order = await Order.findById(orderId);
+    
+    const isOwner = req.user.id === order.user.toString()
+    if(!isOwner) return next(errorHandler(400, 'Can not pay for unauthorized order'));
 
     if (!order) {
       return next(errorHandler(404, "Order not found"));
     }
+    if(order.isPaid || order.status === 'PAID'){
+      return errorHandler(400, "Order is already paid");
+    }
+    if(order.status === 'CANCELLED'){
+      return next(errorHandler(400, 'Order was cancelled.'))
+    }
+    if(order.expireAt && order.expireAt < Date.now()){
+      order.status = 'EXPIRED';
+      order.isCheckoutClosed = true;
+      await order.save();
+      return next(errorHandler(400, "Checkout session has expired"));
+    }
+    if(order.isCheckoutClosed) {
+      return next(errorHandler(400, "checkout already closed."));
+    }
+      
+    const accessToken = await getAccessToken();
+
+    const rs = await fetch(`https://api-m.sandbox.paypal.com/v2/checkout/orders/${paypalOrderId}/capture`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${accessToken}`,
+      },
+    });
+    if (!rs.ok) {
+      return next(errorHandler(400, "Failed to capture PayPal order"));
+    }
+    const data = await res.json();
+    const capture = data.purchase_units[0]?.payments?.captures[0];
+
+    if(!capture || capture.status !== 'COMPLETED'){
+      return next(errorHandler(400, "Payment not completed"));
+    }
+
+    const capturedAmount = Math.round(Number(capture.amount.value) * 100);
+
+    if (capturedAmount !== order.totalPrice) {
+      return next(errorHandler(400, "Captured amount does not match order total"));
+    }
+
     order.isPaid = true;
     order.paidAt = Date.now();
     order.isCheckoutClosed = true;
-    order.paymentResult = {
-      id: req.body.id,
-      status: req.body.status,
-      update_time: req.body.update_time,
-      email_address: req.body.payer.email_address,
-    };
+    order.status = 'PAID';
+    order.payment = {
+      provider: 'PayPal',
+      paypalOrderId,
+      paypalCaptureId: capture.id,
+      status: capture.status,
+      paidAt: order.paidAt,
+      payerEmail: data.payer.email_address,
+    }
     const updatedOrder = await order.save();
 
     emitToUser(order.user, "order:paid:v1", {
